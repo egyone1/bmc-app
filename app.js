@@ -197,7 +197,7 @@ function demoBackend() {
   const listeners = new Set(), fire = () => listeners.forEach(f => f());
   return {
     mode: "demo",
-    async login(u) { const a = DEMO.find(x => x[0] === u.trim().toLowerCase().split("@")[0]); if (!a) throw new Error("اسم المستخدم أو كلمة المرور غير صحيحة"); const me = { id: a[0], name: a[1], role: a[2] }; ls.set("bmc_demo_me", me); return me; },
+    async login(u) { const a = DEMO.find(x => x[0] === u.trim().toLowerCase().split("@")[0]); if (!a) throw new Error("اسم المستخدم أو كلمة المرور غير صحيحة"); const me = { id: a[0], name: a[1], role: a[2], roles: [a[2]], canTask: a[2] !== "rep" }; ls.set("bmc_demo_me", me); return me; },
     async restore() { return ls.get("bmc_demo_me", null); },
     async logout() { localStorage.removeItem("bmc_demo_me"); },
     async managers() { return DEMO.filter(x => x[2] === "manager").map(x => ({ id: x[0], name: x[1] })); },

@@ -1,5 +1,5 @@
 // Bump the number on EVERY change so phones pick up the new version.
-const CACHE='bmc-v1';
+const CACHE='bmc-v2';
 const SHELL=['./','./index.html','./manifest.webmanifest','./style.css','./app.js','./config.js','./icons.js','./fb-app.js','./fb-auth.js','./fb-firestore.js','./logo.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==CACHE).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
