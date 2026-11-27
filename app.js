@@ -8,33 +8,43 @@
 // المرحلة الأولى دايمًا "المدير المباشر" (كل مندوب له مديره)، والباقي أي وظايف بالترتيب.
 const DEFAULT_FLOW = [{ key: "manager", label: "المدير المباشر" }, { key: "accountant", label: "المحاسب" }, { key: "treasury", label: "الخزنة" }, { key: "sales", label: "مدير المبيعات" }];
 const ROLES = {}, JOB_ROLES = [], FLOW = [], NEXT = {}, STEP_LABEL = {}, STEP_SHORT = {}, STEPS = [], BADGE = {}, WAIT_TEXT = {};
-let FLOW_STAGES = [];
+let FLOW_STAGES = [], DISPATCH_BY = "warehouse";
+// بعد آخر موافقة: المخزن يصرف (إذن صرف) ← المندوب يستلم ويرفع صورة الإيصال ← عملية كاملة
+const FIXED_END = [{ key: "warehouse", label: "المخزن (إذن صرف)" }, { key: "receipt", label: "استلام المندوب" }];
 const clear = o => Array.isArray(o) ? (o.length = 0) : Object.keys(o).forEach(k => delete o[k]);
-function applyFlow(stages) {
+function applyFlow(stages, dispatchBy) {
   if (!Array.isArray(stages) || !stages.length || stages[0].key !== "manager") stages = DEFAULT_FLOW;
+  DISPATCH_BY = dispatchBy && (dispatchBy === "warehouse" || stages.some(x => x.key === dispatchBy && x.key !== "manager")) ? dispatchBy : "warehouse";
   FLOW_STAGES = stages.map(x => ({ key: x.key, label: x.label }));
   [ROLES, JOB_ROLES, FLOW, NEXT, STEP_LABEL, STEP_SHORT, STEPS, BADGE, WAIT_TEXT].forEach(clear);
   Object.assign(ROLES, { rep: "مندوب مبيعات", manager: "مدير مباشر", admin: "مدير النظام" });
   Object.assign(STEP_LABEL, { rep: "المندوب", result: "النتيجة" }); Object.assign(STEP_SHORT, { rep: "المندوب", result: "النتيجة" });
-  FLOW_STAGES.forEach((x, i) => {
+  const ALL = [...FLOW_STAGES, ...FIXED_END];
+  ALL.forEach((x, i) => {
     FLOW.push(x.key);
-    if (x.key !== "manager") ROLES[x.key] = x.label;
+    if (x.key !== "manager" && x.key !== "receipt" && !(x.key === "warehouse" && DISPATCH_BY !== "warehouse")) ROLES[x.key] = x.key === "warehouse" ? "إذن الصرف (المخزن)" : x.label;
     STEP_LABEL[x.key] = x.label;
-    STEP_SHORT[x.key] = x.key === "manager" ? "المدير" : x.label.replace(/^مدير\s+/, "");
-    NEXT[x.key] = i + 1 < FLOW_STAGES.length ? FLOW_STAGES[i + 1].key : "approved";
-    BADGE[x.key] = ["بانتظار " + (x.key === "manager" ? "المدير" : x.label), i === FLOW_STAGES.length - 1 ? "blue" : "amber"];
-    const prev = i ? FLOW_STAGES[i - 1] : null;
-    WAIT_TEXT[x.key] = x.key === "manager" ? r => "بانتظار موافقة " + esc(r.managerName) : () => `وافق ${prev.key === "manager" ? "المدير" : esc(prev.label)}، بانتظار ${esc(x.label)}`;
+    STEP_SHORT[x.key] = x.key === "manager" ? "المدير" : x.key === "warehouse" ? "المخزن" : x.key === "receipt" ? "الاستلام" : x.label.replace(/^مدير\s+/, "");
+    NEXT[x.key] = i + 1 < ALL.length ? ALL[i + 1].key : "approved";
+    BADGE[x.key] = x.key === "warehouse" ? ["بانتظار صرف المخزن", "blue"] : x.key === "receipt" ? ["اتصرف – بانتظار الاستلام", "blue"] : ["بانتظار " + (x.key === "manager" ? "المدير" : x.label), "amber"];
+    const prev = i ? ALL[i - 1] : null;
+    WAIT_TEXT[x.key] = x.key === "manager" ? r => "بانتظار موافقة " + esc(r.managerName)
+      : x.key === "receipt" ? () => "اتصرف من المخزن، بانتظار استلام المندوب وصورة الإيصال"
+      : () => `وافق ${prev.key === "manager" ? "المدير" : esc(prev.label)}، بانتظار ${esc(x.key === "warehouse" ? "صرف المخزن" : x.label)}`;
   });
-  JOB_ROLES.push("rep", ...FLOW);
+  JOB_ROLES.push("rep", ...FLOW.filter(k => k !== "receipt" && !(k === "warehouse" && DISPATCH_BY !== "warehouse")));
   STEPS.push("rep", ...FLOW, "result");
-  BADGE.approved = ["معتمد – ينفّذ", "green"]; BADGE.rejected = ["مرفوض", "red"];
+  BADGE.approved = ["عملية كاملة ✅", "green"]; BADGE.rejected = ["مرفوض", "red"];
 }
 // الشكل اللي بيتحفظ في Firebase، ومنه قواعد الحماية بتعرف المرحلة الجاية
-const flowDoc = stages => ({
-  stages, next: Object.fromEntries(stages.map((x, i) => [x.key, i + 1 < stages.length ? stages[i + 1].key : "approved"])),
-  readers: stages.filter(x => x.key !== "manager").map(x => x.key)
-});
+const flowDoc = (stages, dispatchBy = DISPATCH_BY) => {
+  const all = [...stages, ...FIXED_END];
+  if (dispatchBy !== "warehouse" && !stages.some(x => x.key === dispatchBy)) dispatchBy = "warehouse";
+  return {
+    stages, dispatchBy, next: Object.fromEntries(all.map((x, i) => [x.key, i + 1 < all.length ? all[i + 1].key : "approved"])),
+    readers: [...new Set([...stages.filter(x => x.key !== "manager").map(x => x.key), "warehouse", dispatchBy])]
+  };
+};
 applyFlow(DEFAULT_FLOW);
 
 // ---------- أدوات صغيرة ----------
@@ -119,8 +129,8 @@ function firebaseBackend(cfg) {
     async deleteTask(id) { await db.collection("tasks").doc(id).delete(); },
     // بيانات الدخول للتشييك في الخلفية (Android بس)
     session() { const u = auth.currentUser; return u ? { apiKey: cfg.apiKey, projectId: cfg.projectId, uid: u.uid, refreshToken: u.refreshToken } : null; },
-    async flow() { const d = await db.collection("config").doc("flow").get(); return d.exists ? d.data().stages : null; },
-    async saveFlow(stages) { await db.collection("config").doc("flow").set(flowDoc(stages)); },
+    async flow() { const d = await db.collection("config").doc("flow").get(); return d.exists ? d.data() : null; },
+    async saveFlow(stages, dispatchBy) { await db.collection("config").doc("flow").set(flowDoc(stages, dispatchBy)); },
     // ----- لوحة الأدمن -----
     async listUsers() {
       const [u, sc] = await Promise.all([db.collection("users").get(), db.collection("secrets").get()]);
@@ -159,11 +169,20 @@ function firebaseBackend(cfg) {
     watch(filters, cb) { return this.query(filters).onSnapshot(s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => toast("تعذر تحميل الطلبات: " + e.code)); },
     async fetch(filters) { const s = await this.query(filters).get(); return s.docs.map(d => ({ id: d.id, ...d.data() })); },
     async image(id) { const d = await db.collection("requestImages").doc(id).get(); return d.exists ? d.data().data : ""; },
+    async receiptImage(id) { const d = await db.collection("receiptImages").doc(id).get(); return d.exists ? d.data().data : ""; },
+    async receive(user, id, image, thumb, note) {
+      const ref = db.collection("requests").doc(id), r = (await ref.get()).data(), now = Date.now();
+      if (r.stage !== "receipt" || r.repId !== user.id) throw new Error("الطلب مش مستني استلامك");
+      const b = db.batch();
+      b.set(db.collection("receiptImages").doc(id), { data: image });
+      b.update(ref, { stage: "approved", hasReceipt: true, receiptThumb: thumb || "", history: [...r.history, entry("receipt", "approve", user, note, now)], updatedAt: now });
+      await b.commit();
+    },
     async remove(ids, progress) {
-      for (let i = 0; i < ids.length; i += 200) {
+      for (let i = 0; i < ids.length; i += 150) {
         const b = db.batch();
-        ids.slice(i, i + 200).forEach(id => { b.delete(db.collection("requests").doc(id)); b.delete(db.collection("requestImages").doc(id)); });
-        await b.commit(); progress && progress(Math.min(ids.length, i + 200));
+        ids.slice(i, i + 150).forEach(id => { b.delete(db.collection("requests").doc(id)); b.delete(db.collection("requestImages").doc(id)); b.delete(db.collection("receiptImages").doc(id)); });
+        await b.commit(); progress && progress(Math.min(ids.length, i + 150));
       }
     },
     async create(user, { details, managerId, image, thumb }) {
@@ -178,8 +197,9 @@ function firebaseBackend(cfg) {
       const cfgRef = db.collection("config").doc("flow");
       await db.runTransaction(async tx => {
         const r = (await tx.get(ref)).data(), c = await tx.get(cfgRef), now = Date.now();
-        if (r.stage !== user.role) throw new Error("الطلب اتنقل لمرحلة تانية");
-        const next = c.exists ? c.data().next[r.stage] : NEXT[r.stage];
+        const disp = (c.exists && c.data().dispatchBy) || "warehouse";
+        if (r.stage === "warehouse" ? user.role !== disp : r.stage !== user.role) throw new Error("الطلب اتنقل لمرحلة تانية");
+        const next = c.exists ? (c.data().next[r.stage] || NEXT[r.stage]) : NEXT[r.stage];
         if (!next) throw new Error("المرحلة دي اتشالت من ترتيب الموافقات");
         const upd = { history: [...r.history, entry(r.stage, action, user, note, now)], updatedAt: now };
         if (action === "approve") upd.stage = next; else { upd.stage = "rejected"; upd.rejectedStage = r.stage; }
@@ -191,7 +211,7 @@ function firebaseBackend(cfg) {
 
 // ---------- وضع تجريبي (لو مفيش إعدادات Firebase) ----------
 function demoBackend() {
-  const DEMO = [["mostafa", "مصطفى", "rep"], ["khaled", "خالد", "rep"], ["waleed", "وليد", "manager"], ["monier", "منير", "manager"], ["foda", "فودة", "manager"], ["accountant", "المحاسب", "accountant"], ["treasury", "الخزنة", "treasury"], ["salesmanager", "مدير المبيعات", "sales"]];
+  const DEMO = [["mostafa", "مصطفى", "rep"], ["khaled", "خالد", "rep"], ["waleed", "وليد", "manager"], ["monier", "منير", "manager"], ["foda", "فودة", "manager"], ["accountant", "المحاسب", "accountant"], ["treasury", "الخزنة", "treasury"], ["salesmanager", "مدير المبيعات", "sales"], ["warehouse", "المخزن", "warehouse"]];
   const ls = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => localStorage.setItem(k, JSON.stringify(v)) };
   const all = () => ls.get("bmc_demo_reqs", []), save = v => ls.set("bmc_demo_reqs", v);
   const listeners = new Set(), fire = () => listeners.forEach(f => f());
@@ -210,11 +230,13 @@ function demoBackend() {
     async deleteTask(id) { ls.set("bmc_demo_tasks", ls.get("bmc_demo_tasks", []).filter(x => x.id !== id)); fire(); },
     session() { return null; },
     async flow() { return ls.get("bmc_demo_flow", null); },
-    async saveFlow(stages) { ls.set("bmc_demo_flow", stages); },
+    async saveFlow(stages, dispatchBy) { ls.set("bmc_demo_flow", { stages, dispatchBy }); },
     match: (r, f) => Object.entries(f).every(([k, v]) => r[k] === v),
     watch(filters, cb) { const f = () => cb(all().filter(r => this.match(r, filters))); listeners.add(f); f(); return () => listeners.delete(f); },
     async fetch(filters) { return all().filter(r => this.match(r, filters)); },
     async image(id) { return ls.get("bmc_demo_img_" + id, ""); },
+    async receiptImage(id) { return ls.get("bmc_demo_rc_" + id, ""); },
+    async receive(user, id, image, thumb, note) { const s = all(), r = s.find(x => x.id === id); ls.set("bmc_demo_rc_" + id, image); r.history.push(entry("receipt", "approve", user, note, Date.now())); Object.assign(r, { stage: "approved", hasReceipt: true, receiptThumb: thumb }); save(s); fire(); },
     async remove(ids, progress) { const set = new Set(ids); ids.forEach(id => localStorage.removeItem("bmc_demo_img_" + id)); save(all().filter(r => !set.has(r.id))); fire(); progress && progress(ids.length); },
     async create(user, { details, managerId, image, thumb }) {
       const m = (await this.managers()).find(x => x.id === managerId), now = Date.now(), id = "r" + now;
@@ -236,7 +258,7 @@ const api = FIREBASE_CONFIG.apiKey ? firebaseBackend(FIREBASE_CONFIG) : demoBack
 const S = { tin: [], tout: [], tsubs: [], user: null, todo: [], list: [], month: monthKey(), route: { name: "home" }, tab: null, subs: [], draft: { details: "", managerId: "", image: "" } };
 const findReq = id => S.todo.find(r => r.id === id) || S.list.find(r => r.id === id);
 const monthSelect = () => `<div class="msel">${ic("clock", 16)}<select id="msel">${lastMonths().map(k => `<option value="${k}" ${k === S.month ? "selected" : ""}>${monthName(k)}</option>`).join("")}</select></div>`;
-const myTurn = (u, r) => u.role === r.stage && FLOW.includes(r.stage) && (u.role !== "manager" || r.managerId === u.id);
+const myTurn = (u, r) => r.stage === "receipt" ? (u.role === "rep" && r.repId === u.id) : r.stage === "warehouse" ? u.role === DISPATCH_BY : (u.role === r.stage && FLOW.includes(r.stage) && (u.role !== "manager" || r.managerId === u.id));
 
 // حالة كل خطوة في الخط الزمني
 function steps(r) {
@@ -247,14 +269,16 @@ function steps(r) {
     const base = { key, label: STEP_LABEL[key], short: STEP_SHORT[key] };
     if (key === "rep") return { ...base, st: "done", text: "أرسل الطلب", time: r.history?.[0]?.ts, by: r.repName };
     if (key === "result") {
-      if (r.stage === "approved") return { ...base, st: "done", text: "معتمد – رجع للمندوب للتنفيذ", time: find("sales", "approve")?.ts };
+      if (r.stage === "approved") return { ...base, st: "done", text: "عملية كاملة ناجحة ✅", time: (find("receipt", "approve") || r.history[r.history.length - 1])?.ts };
       if (r.stage === "rejected") return { ...base, st: "rejected", text: "رُفض ورجع للمندوب", time: find(r.rejectedStage, "reject")?.ts };
-      return { ...base, st: "pending", text: "بانتظار القرار النهائي" };
+      return { ...base, st: "pending", text: "لسه مخلصتش" };
     }
     const ok = find(key, "approve"), no = find(key, "reject");
-    if (i < cur) return { ...base, st: "done", text: "وافق", time: ok?.ts, by: ok?.by, note: ok?.note };
+    const doneTxt = key === "warehouse" ? "اتصرف" : key === "receipt" ? "استلم ورفع الإيصال" : "وافق";
+    if (i < cur && !ok && (key === "warehouse" || key === "receipt")) return { ...base, st: "done", text: "مكانتش موجودة وقت الطلب ده" };
+    if (i < cur) return { ...base, st: "done", text: doneTxt, time: ok?.ts, by: ok?.by, note: ok?.note };
     if (i === cur && r.stage === "rejected") return { ...base, st: "rejected", text: "رفض الطلب", time: no?.ts, by: no?.by, note: no?.note };
-    if (i === cur) return { ...base, st: "current", text: "بانتظار الموافقة", by: key === "manager" ? r.managerName : undefined };
+    if (i === cur) return { ...base, st: "current", text: key === "warehouse" ? "بانتظار الصرف" : key === "receipt" ? "بانتظار استلام المندوب" : "بانتظار الموافقة", by: key === "manager" ? r.managerName : key === "receipt" ? r.repName : undefined };
     return { ...base, st: "pending", text: "لم يصل بعد" };
   });
 }
@@ -266,12 +290,15 @@ function miniTrack(r) {
 }
 const header = (title, sub, left) => `<header class="hdr"><div class="hdr-row">${left || "<div></div>"}<div class="hdr-t"><div class="sub">${sub || ""}</div><div class="ttl">${title}</div></div></div></header>`;
 const backBtn = () => `<button class="pill icon" id="bk">${ic("chevron-right", 22)}</button>`;
+const SITE = "https://birdsmedcompany.com";
+const siteLink = () => `<a class="sitelink" href="${SITE}" target="_blank" rel="noopener">${ic("plug", 14)} <span dir="ltr">birdsmedcompany.com</span></a>`;
 const empty = (t, s) => `<div class="empty"><div class="eb">${ic("inbox", 34)}</div><b>${t}</b><span>${s}</span></div>`;
 
 // ---------- الشاشات ----------
 function loginView() {
   return `<div class="login">
-    <div class="login-top"><div class="brand"><img src="logo.png" alt="BMC – Birds Med Company"></div><p>نظام اعتماد طلبات المبيعات</p></div>
+    <div class="login-hero"><img src="brand.jpg" alt="Birds Med Company"></div>
+    <div class="login-top"><p>نظام اعتماد طلبات المبيعات والمهام</p></div>
     <form class="login-card" id="lf" autocomplete="off">
       <label>اسم المستخدم أو الإيميل</label><div class="field">${ic("user-round", 18)}<input id="u" autocapitalize="none" autocomplete="username" placeholder="مثال: mostafa" dir="ltr"></div>
       <label>كلمة المرور</label><div class="field">${ic("shield-check", 18)}<input id="p" type="password" autocomplete="current-password" placeholder="••••••" dir="ltr"></div>
@@ -279,6 +306,7 @@ function loginView() {
       <button class="btn primary" id="lb" type="submit">تسجيل الدخول</button>
       <div class="mode">${api.mode === "demo" ? `<span class="chip">${ic("refresh-cw", 14)} وضع تجريبي (بدون Firebase)</span>` : `<span class="chip ok">${ic("plug", 14)} متصل بالسيرفر</span>`}</div>
     </form>
+    ${siteLink()}
     ${api.mode === "demo" ? '<div class="hint"><b>وضع تجريبي</b> – أي باسورد<br><span dir="ltr">mostafa · khaled · waleed · monier · foda · accountant · treasury · salesmanager</span></div>' : ""}
   </div>`;
 }
@@ -286,10 +314,10 @@ function loginView() {
 function card(r) {
   const u = S.user, cls = r.stage === "approved" ? "ok" : r.stage === "rejected" ? "bad" : "";
   const who = u.role === "rep" ? `إلى: ${esc(r.managerName)}` : `من: ${esc(r.repName)}`;
-  const foot = r.stage === "approved" ? `<div class="nextl g">${ic("circle-check", 14)} اكتملت كل الموافقات – ينفّذ</div>`
+  const foot = r.stage === "approved" ? `<div class="nextl g">${ic("circle-check", 14)} عملية كاملة ناجحة – اتصرف واتستلم</div>`
     : r.stage === "rejected" ? `<div class="nextl r">${ic("x", 14)} ${esc(r.history[r.history.length - 1].note || "تم الرفض")}</div>`
     : `<div class="nextl">${ic("clock", 14)} ${WAIT_TEXT[r.stage] ? WAIT_TEXT[r.stage](r) : "المرحلة دي اتشالت – كلم مدير النظام"}</div>`;
-  return `<article class="card ${cls}" data-id="${r.id}"><div class="ct">${r.thumb ? `<div class="thumb" style="background-image:url('${r.thumb}')"></div>` : `<div class="thumb noimg">${ic("file-text", 26)}</div>`}<div class="cm">${badge(r)}<div class="cd">${esc(r.details)}</div><div class="cmeta">${who} · ${ago(r.createdAt)}</div></div></div>${miniTrack(r)}${foot}${myTurn(u, r) ? `<div class="cta">${ic("clipboard-check", 16)} مراجعة واتخاذ قرار</div>` : ""}</article>`;
+  return `<article class="card ${cls}" data-id="${r.id}"><div class="ct">${r.thumb ? `<div class="thumb" style="background-image:url('${r.thumb}')"></div>` : `<div class="thumb noimg">${ic("file-text", 26)}</div>`}<div class="cm">${badge(r)}<div class="cd">${esc(r.details)}</div><div class="cmeta">${who} · ${ago(r.createdAt)}</div></div></div>${miniTrack(r)}${foot}${myTurn(u, r) ? `<div class="cta">${ic("clipboard-check", 16)} ${r.stage === "receipt" ? "استلمت؟ ارفع صورة الإيصال" : r.stage === "warehouse" ? "صرف الطلب" : "مراجعة واتخاذ قرار"}</div>` : ""}</article>`;
 }
 
 function homeView() {
@@ -302,7 +330,7 @@ function homeView() {
     <div class="stats"><div class="st"><b>${open.length}</b><span>جارية</span></div><div class="st g"><b>${done.length}</b><span>معتمدة</span></div><div class="st r"><b>${rej.length}</b><span>مرفوضة</span></div></div>
     ${monthSelect()}
     <div class="tabs">${[["all", "الكل"], ["open", "جارية"], ["done", "معتمدة"], ["rej", "مرفوضة"]].map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? "on" : ""}">${l}</button>`).join("")}</div>
-    <main class="list">${list.length ? list.map(card).join("") : empty("لا توجد طلبات هنا", "اضغط على زر + لإنشاء طلب جديد")}</main>
+    <main class="list">${list.length ? list.map(card).join("") : empty("لا توجد طلبات هنا", "اضغط على زر + لإنشاء طلب جديد")}${siteLink()}</main>
     <button class="fab" id="nr">${ic("plus", 26)}</button>`;
   }
   const tab = S.tab || "todo", todo = byDate(S.todo);
@@ -314,7 +342,7 @@ function homeView() {
   <div class="stats two"><div class="st a"><b>${todo.length}</b><span>بانتظار قرارك</span></div><div class="st g"><b>${tab === "todo" ? "–" : hist.length}</b><span>تعاملت معها${tab === "todo" ? "" : " هذا الشهر"}</span></div></div>
   <div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? "on" : ""}">${l}</button>`).join("")}</div>
   ${tab === "todo" ? "" : monthSelect()}
-  <main class="list">${list.length ? list.map(card).join("") : empty(tab === "todo" ? "لا توجد طلبات بانتظارك" : "لا يوجد شيء في الشهر ده", "الطلبات هتظهر هنا أول ما توصلك")}</main>`;
+  <main class="list">${list.length ? list.map(card).join("") : empty(tab === "todo" ? "لا توجد طلبات بانتظارك" : "لا يوجد شيء في الشهر ده", "الطلبات هتظهر هنا أول ما توصلك")}${siteLink()}</main>`;
 }
 
 // ---------- تقرير الشهر: تنزيل Excel + الصور، وبعدها مسح الشهر من السيرفر ----------
@@ -324,16 +352,16 @@ function reportView() {
   const st = rows ? { all: rows.length, ok: rows.filter(r => r.stage === "approved").length, no: rows.filter(r => r.stage === "rejected").length } : null;
   const stats = st ? (purge
     ? `<div class="stats"><div class="st r"><b>${done.length}</b><span>هيتمسحوا</span></div><div class="st a"><b>${st.all - done.length}</b><span>لسه بيمشوا (هيفضلوا)</span></div><div class="st"><b>${st.all}</b><span>الكل</span></div></div>`
-    : `<div class="stats"><div class="st"><b>${st.all}</b><span>كل الطلبات</span></div><div class="st g"><b>${st.ok}</b><span>معتمدة</span></div><div class="st r"><b>${st.no}</b><span>مرفوضة</span></div></div>`) : `<div class="gray">جاري العد...</div>`;
+    : `<div class="stats"><div class="st g"><b>${st.ok}</b><span>كاملة</span></div><div class="st r"><b>${st.no}</b><span>مرفوضة</span></div><div class="st a"><b>${st.all - done.length}</b><span>لسه بتمشي (مش هتنزل)</span></div></div>`) : `<div class="gray">جاري العد...</div>`;
   return `${header(purge ? "مسح البيانات القديمة" : "تنزيل البيانات", purge ? "تفريغ Firebase" : "Excel + الصور", backBtn())}
   <main class="form">
     <label>الشهر</label>${monthSelect()}
     ${stats}
     ${purge
-      ? `<section class="box danger"><p class="gray">بيمسح الطلبات المعتمدة والمرفوضة في ${monthName(S.month)} وصورها من Firebase نهائيًا. <b>اتأكد إنك نزّلت البيانات الأول</b> لو محتاجها.</p>
+      ? `<section class="box danger"><p class="gray">بيمسح الطلبات الكاملة والمرفوضة في ${monthName(S.month)} وصورها من Firebase نهائيًا. اللي لسه بتمشي مش بتتمسح. <b>اتأكد إنك نزّلت البيانات الأول</b> لو محتاجها.</p>
          <button class="btn reject wide" id="del" ${done.length ? "" : "disabled"}>${ic("x", 18)} مسح ${done.length} طلب نهائيًا</button></section>`
-      : `<section class="box"><p class="gray">بيتحفظوا في الموبايل في: <span dir="ltr">Download/BMC/${S.month}</span></p>
-         <button class="btn primary wide" id="exp" ${st && st.all ? "" : "disabled"}>${ic("file-text", 18)} تنزيل Excel + الصور</button></section>`}
+      : `<section class="box"><p class="gray">بينزّل الطلبات اللي خلصت بس (كاملة أو مرفوضة). اللي لسه بتمشي بتفضل في Firebase. بيتحفظوا في: <span dir="ltr">Download/BMC/${S.month}</span></p>
+         <button class="btn primary wide" id="exp" ${done.length ? "" : "disabled"}>${ic("file-text", 18)} تنزيل ${done.length} طلب (Excel + الصور)</button></section>`}
     <div class="gray" id="rmsg">${R.msg || ""}</div>
   </main>`;
 }
@@ -341,13 +369,13 @@ const csvCell = v => '"' + String(v ?? "").replace(/"/g, '""').replace(/\r?\n/g,
 function buildCsv(rows) {
   const by = (r, st, a) => (r.history || []).find(h => h.stage === st && h.action === a);
   const head = ["رقم الطلب", "التاريخ", "المندوب", "المدير المباشر", "التفاصيل", "الحالة", "رُفض عند", "سبب الرفض",
-    ...FLOW.flatMap(f => [STEP_LABEL[f], "وقت " + STEP_LABEL[f]]), "ملف الصورة"];
+    ...FLOW.flatMap(f => [STEP_LABEL[f], "وقت " + STEP_LABEL[f]]), "صورة الفاتورة", "صورة الإيصال"];
   const lines = rows.map(r => {
     const rej = r.stage === "rejected" ? by(r, r.rejectedStage, "reject") : null;
     return [r.id.slice(-5).toUpperCase(), fmt(r.createdAt), r.repName, r.managerName, r.details, (BADGE[r.stage] || [r.stage])[0],
       rej ? STEP_LABEL[r.rejectedStage] : "", rej ? rej.note : "",
       ...FLOW.flatMap(f => { const h = by(r, f, "approve"); return [h ? h.by + (h.note ? " – " + h.note : "") : "", h ? fmt(h.ts) : ""]; }),
-      r.hasImage ? r.id.slice(-5).toUpperCase() + ".jpg" : ""].map(csvCell).join(",");
+      r.hasImage ? r.id.slice(-5).toUpperCase() + ".jpg" : "", r.hasReceipt ? r.id.slice(-5).toUpperCase() + "-receipt.jpg" : ""].map(csvCell).join(",");
   });
   return "﻿" + [head.map(csvCell).join(","), ...lines].join("\r\n");
 }
@@ -413,8 +441,10 @@ function adminView() {
       <div class="step fixed"><span class="sn">${ic("user-round", 14)}</span><div class="si"><b>المندوب</b><span>بيبعت الطلب</span></div></div>
       ${FLOW_STAGES.map((x, i) => (i ? addBtn(i) : "") + row(x, i)).join("")}
       ${addBtn(FLOW_STAGES.length)}
-      <div class="step fixed done"><span class="sn">${ic("check", 14)}</span><div class="si"><b>معتمد</b><span>يرجع للمندوب ينفّذ</span></div></div>
-    </section><p class="gray" style="font-size:12px;padding:0 6px">بعد ما تضيف مرحلة، روح "الحسابات" واعمل حساب بالوظيفة الجديدة أو غيّر وظيفة حد.</p></main>`;
+      <div class="step fixed"><span class="sn">${FLOW_STAGES.length + 1}</span><div class="si"><b>إذن صرف – المخزن يصرف للمندوب</b><span>اللي بيصرف: <select id="dispby">${[...FLOW_STAGES.filter(x => x.key !== "manager").map(x => [x.key, x.label]), ["warehouse", "وظيفة منفصلة: إذن الصرف"]].map(([k, l]) => `<option value="${k}" ${k === DISPATCH_BY ? "selected" : ""}>${esc(l)}</option>`).join("")}</select> · ${cnt(DISPATCH_BY)} موظف</span></div></div>
+      <div class="step fixed"><span class="sn">${FLOW_STAGES.length + 2}</span><div class="si"><b>المندوب يستلم</b><span>يرفع صورة الإيصال (ثابتة)</span></div></div>
+      <div class="step fixed done"><span class="sn">${ic("check", 14)}</span><div class="si"><b>عملية كاملة ناجحة</b><span>بعد الاستلام</span></div></div>
+    </section><p class="gray" style="font-size:12px;padding:0 6px">بعد ما تضيف مرحلة، روح "الحسابات" واعمل حساب بالوظيفة الجديدة أو غيّر وظيفة حد. ولازم يبقى فيه موظف بوظيفة "المخزن".</p></main>`;
   }
   if (tab === "data") {
     return head + `<main class="list">
@@ -477,8 +507,8 @@ function bindAdmin() {
   const ge = $("#goexp"); if (ge) ge.onclick = () => openRep("export");
   const gd = $("#godel"); if (gd) gd.onclick = () => openRep("purge");
   // ----- المراحل -----
-  const saveFlow = async (stages, okMsg) => {
-    try { await api.saveFlow(stages); applyFlow(stages); toast(okMsg); render(); } catch (e) { toast("تعذر الحفظ: " + (e.code || e.message)); }
+  const saveFlow = async (stages, okMsg, disp) => {
+    try { const d = disp || DISPATCH_BY; await api.saveFlow(stages, d); applyFlow(stages, d); toast(okMsg); render(); } catch (e) { toast("تعذر الحفظ: " + (e.code || e.message)); }
   };
   const askName = (title, value, cb) => {
     const el = document.createElement("div"); el.className = "sheet-bg";
@@ -493,11 +523,13 @@ function bindAdmin() {
     saveFlow(st, "اتضافت المرحلة ✅");
   }));
   document.querySelectorAll("[data-ren]").forEach(b => b.onclick = () => { const i = +b.dataset.ren; askName("تغيير الاسم", FLOW_STAGES[i].label, v => { const st = FLOW_STAGES.slice(); st[i] = { ...st[i], label: v }; saveFlow(st, "اتغيّر الاسم"); }); });
+  const db = $("#dispby"); if (db) db.onchange = () => saveFlow(FLOW_STAGES.slice(), "اتحدد مين بيصرف", db.value);
   const move = (i, d) => { const st = FLOW_STAGES.slice(); [st[i], st[i + d]] = [st[i + d], st[i]]; saveFlow(st, "اتغيّر الترتيب"); };
   document.querySelectorAll("[data-up]").forEach(b => b.onclick = () => move(+b.dataset.up, -1));
   document.querySelectorAll("[data-down]").forEach(b => b.onclick = () => move(+b.dataset.down, 1));
   document.querySelectorAll("[data-rm]").forEach(b => b.onclick = async () => {
     const i = +b.dataset.rm, x = FLOW_STAGES[i];
+    if (x.key === DISPATCH_BY) return toast("الوظيفة دي هي اللي بتصرف. غيّر \"اللي بيصرف\" الأول.");
     const people = (S.users || []).filter(u => hasR(u, x.key));
     if (people.length) return toast(`فيه ${people.length} موظف بالوظيفة دي. غيّر وظيفتهم أو احذفهم الأول.`);
     let waiting = [];
@@ -680,9 +712,14 @@ function detailView() {
   <main class="detail">
     <section class="box"><div class="rowb">${badge(r)}<span class="gray">${fmt(r.createdAt)}</span></div><p class="big">${esc(r.details)}</p><div class="meta"><div>${ic("user-round", 16)} المندوب: <b>${esc(r.repName)}</b></div><div>${ic("user-round", 16)} المدير المباشر: <b>${esc(r.managerName)}</b></div></div></section>
     ${r.hasImage ? `<section class="box"><h3>صورة الفاتورة</h3><img class="inv" id="invimg" src="${placeholderImg()}" alt=""><div class="gray" id="imgmsg">جاري تحميل الصورة...</div></section>` : ""}
-    <section class="box"><h3>مراحل الاعتماد</h3>${track}</section>
+    ${r.hasReceipt ? `<section class="box"><h3>صورة إيصال الاستلام</h3><img class="inv" id="rcimg" src="${placeholderImg()}" alt=""><div class="gray" id="rcmsg">جاري تحميل الصورة...</div></section>` : ""}
+    <section class="box"><h3>مراحل الطلب</h3>${track}</section>
   </main>
-  ${myTurn(S.user, r) ? `<div class="bar"><button class="btn reject" id="rj">${ic("x", 18)} رفض</button><button class="btn approve" id="ap">${ic("check", 18)} موافقة</button></div>` : ""}`;
+  ${!myTurn(S.user, r) ? "" : r.stage === "receipt"
+    ? `<div class="bar"><button class="btn approve wide" id="rcv">${ic("camera", 18)} استلمت – ارفع صورة الإيصال</button></div>`
+    : r.stage === "warehouse"
+    ? `<div class="bar"><button class="btn reject" id="rj">${ic("x", 18)} مش متاح</button><button class="btn approve" id="ap">${ic("check", 18)} تم الصرف</button></div>`
+    : `<div class="bar"><button class="btn reject" id="rj">${ic("x", 18)} رفض</button><button class="btn approve" id="ap">${ic("check", 18)} موافقة</button></div>`}`;
 }
 
 async function newView() {
@@ -703,9 +740,10 @@ async function newView() {
 
 function decisionSheet(action) {
   const yes = action === "approve", r = findReq(S.route.id);
-  const nextName = yes ? (NEXT[r.stage] === "approved" ? "المندوب كطلب معتمد" : STEP_LABEL[NEXT[r.stage]]) : "";
+  const wh = r.stage === "warehouse";
+  const nextName = yes ? (NEXT[r.stage] === "approved" ? "المندوب كطلب معتمد" : NEXT[r.stage] === "warehouse" ? "المخزن كإذن صرف" : NEXT[r.stage] === "receipt" ? "المندوب علشان يستلم" : STEP_LABEL[NEXT[r.stage]]) : "";
   const el = document.createElement("div"); el.className = "sheet-bg";
-  el.innerHTML = `<div class="sheet"><div class="grab"></div><h3>${yes ? "تأكيد الموافقة" : "سبب الرفض"}</h3><p class="gray">${yes ? `سيتم تحويل الطلب إلى ${nextName}.` : "اكتب سبب الرفض ليظهر للمندوب."}</p><textarea id="nt" rows="3" placeholder="${yes ? "ملاحظة (اختياري)" : "السبب (مطلوب)"}"></textarea><div class="sbtns"><button class="btn ghost" id="sc">إلغاء</button><button class="btn ${yes ? "approve" : "reject"}" id="sk">${yes ? "موافقة" : "رفض"}</button></div></div>`;
+  el.innerHTML = `<div class="sheet"><div class="grab"></div><h3>${yes ? (wh ? "تأكيد الصرف" : "تأكيد الموافقة") : (wh ? "ليه مش متاح؟" : "سبب الرفض")}</h3><p class="gray">${yes ? `سيتم تحويل الطلب إلى ${nextName}.` : "اكتب السبب ليظهر للمندوب."}</p><textarea id="nt" rows="3" placeholder="${yes ? "ملاحظة (اختياري)" : "السبب (مطلوب)"}"></textarea><div class="sbtns"><button class="btn ghost" id="sc">إلغاء</button><button class="btn ${yes ? "approve" : "reject"}" id="sk">${yes ? (wh ? "تم الصرف" : "موافقة") : "رفض"}</button></div></div>`;
   document.body.appendChild(el); requestAnimationFrame(() => el.classList.add("on"));
   const close = () => { el.classList.remove("on"); setTimeout(() => el.remove(), 250); };
   $("#sc", el).onclick = close; el.onclick = e => { if (e.target === el) close(); };
@@ -713,9 +751,30 @@ function decisionSheet(action) {
     const note = $("#nt", el).value.trim();
     if (!yes && !note) return toast("اكتب سبب الرفض");
     $("#sk", el).disabled = true;
-    try { await api.act(S.user, S.route.id, action, note); close(); toast(yes ? "تمت الموافقة وتحويل الطلب" : "تم رفض الطلب"); go({ name: "home" }); }
+    try { await api.act(S.user, S.route.id, action, note); close(); toast(yes ? (wh ? "تمام ✅ اتبلّغ المندوب يستلم" : "تمت الموافقة وتحويل الطلب") : "تم رفض الطلب"); go({ name: "home" }); }
     catch (e) { toast("تعذر التنفيذ: " + (e.message || e.code)); $("#sk", el).disabled = false; }
   };
+}
+
+function receiveSheet() {
+  const id = S.route.id, el = document.createElement("div"); el.className = "sheet-bg"; let img = "", thumb = "";
+  const draw = () => {
+    el.innerHTML = `<div class="sheet"><div class="grab"></div><h3>تأكيد الاستلام</h3><p class="gray">صوّر الإيصال اللي استلمت بيه. بعدها الطلب يبقى عملية كاملة ناجحة.</p>
+      <div class="photo ${img ? "has" : ""}" id="rph">${img ? `<img src="${img}">` : `<div class="pe">${ic("camera", 30)}<b>صورة الإيصال (مطلوبة)</b><span>كاميرا أو معرض الصور</span></div>`}</div>
+      <input type="file" id="rfi" accept="image/*" hidden><textarea id="nt" rows="2" placeholder="ملاحظة (اختياري)" style="margin-top:10px"></textarea>
+      <div class="sbtns"><button class="btn ghost" id="sc">إلغاء</button><button class="btn approve" id="sk" ${img ? "" : "disabled"}>استلمت</button></div></div>`;
+    $("#sc", el).onclick = close; $("#rph", el).onclick = () => $("#rfi", el).click();
+    $("#rfi", el).onchange = async e => { const f = e.target.files[0]; if (!f) return; try { img = await shrinkImage(f); for (const [mx, q] of [[1000, 0.5], [900, 0.45], [800, 0.4]]) { if (img.length < 600000) break; img = await shrinkImage(f, mx, q); } thumb = await shrinkImage(f, 180, 0.55); const n = $("#nt", el).value; draw(); $("#nt", el).value = n; } catch (err) { toast(err.message); } };
+    $("#sk", el).onclick = async () => {
+      if (!img) return toast("ارفع صورة الإيصال");
+      $("#sk", el).disabled = true;
+      try { await api.receive(S.user, id, img, thumb, $("#nt", el).value.trim()); close(); toast("تمام ✅ العملية كملت بنجاح"); go({ name: "home" }); }
+      catch (e) { toast("تعذر: " + (e.message || e.code)); $("#sk", el).disabled = false; }
+    };
+  };
+  const close = () => { el.classList.remove("on"); setTimeout(() => el.remove(), 250); };
+  document.body.appendChild(el); draw(); requestAnimationFrame(() => el.classList.add("on"));
+  el.addEventListener("click", e => { if (e.target === el) close(); });
 }
 
 // ---------- التنقل والربط ----------
@@ -726,10 +785,13 @@ function listen() {
   if (u.role === "admin") { if (S.tab === "orders") S.subs.push(api.watch({ month: S.month }, l => { S.list = l; refresh(); })); else S.list = []; if (!S.users) loadUsers(); return; }
   if (u.role === "rep") { S.subs.push(api.watch({ repId: u.id, month: S.month }, l => {
     S.list = l; refresh();
-    if (S.month === monthKey()) attention("rep", l.filter(r => ["approved", "rejected"].includes(r.stage)), r => r.stage === "approved" ? "✅ اتوافق على طلبك" : "❌ اترفض طلبك", r => r.details);
+    if (S.month === monthKey()) attention("rep", l.filter(r => ["receipt", "rejected"].includes(r.stage)), r => r.stage === "receipt" ? "📦 طلبك اتصرف من المخزن – استلم وارفع الإيصال" : "❌ اترفض طلبك", r => r.details);
   })); return; }
   const todoF = u.role === "manager" ? { managerId: u.id, stage: "manager" } : { stage: u.role };
-  S.subs.push(api.watch(todoF, l => { S.todo = l; refresh(); attention("todo:" + u.role, l, () => "📋 طلب جديد مستنيك", r => `${r.repName}: ${r.details}`); }));
+  let tA = [], tB = [];
+  const merge = () => { S.todo = [...tA, ...tB]; refresh(); attention("todo:" + u.role, S.todo, r => r.stage === "warehouse" ? "📦 إذن صرف جديد" : "📋 طلب جديد مستنيك", r => `${r.repName}: ${r.details}`); };
+  S.subs.push(api.watch(todoF, l => { tA = l; merge(); }));
+  if (u.role === DISPATCH_BY && u.role !== "warehouse") S.subs.push(api.watch({ stage: "warehouse" }, l => { tB = l; merge(); }));
   if ((S.tab || "todo") !== "todo") {
     const f = u.role === "manager" ? { managerId: u.id, month: S.month } : { month: S.month };
     S.subs.push(api.watch(f, l => { S.list = l; refresh(); }));
@@ -799,6 +861,10 @@ function bindHome() {
 function bindDetail() {
   $("#bk").onclick = () => go({ name: "home" });
   const ap = $("#ap"), rj = $("#rj"); if (ap) ap.onclick = () => decisionSheet("approve"); if (rj) rj.onclick = () => decisionSheet("reject");
+  const rcv = $("#rcv"); if (rcv) rcv.onclick = receiveSheet;
+  const rc = $("#rcimg");
+  if (rc) { const id = S.route.id; api.receiptImage(id).then(src => { if (S.route.id !== id || !document.body.contains(rc)) return; if (src) { rc.src = src; $("#rcmsg").remove(); } else $("#rcmsg").textContent = "الصورة غير متاحة"; }).catch(() => { const m = $("#rcmsg"); if (m) m.textContent = "تعذر تحميل الصورة"; });
+    rc.onclick = () => { const lb = document.createElement("div"); lb.className = "lightbox"; lb.innerHTML = `<img src="${rc.src}">`; lb.onclick = () => lb.remove(); document.body.appendChild(lb); }; }
   const img = $("#invimg");
   if (img) {
     const id = S.route.id;
@@ -826,7 +892,7 @@ function bindNew() {
   };
 }
 
-async function loadFlow() { try { applyFlow(await api.flow()); } catch { applyFlow(null); } }
+async function loadFlow() { try { const f = await api.flow(); applyFlow(f && f.stages, f && f.dispatchBy); } catch { applyFlow(null); } }
 async function loadReport() {
   const m = S.month;
   try { const rows = await api.fetch({ month: m }); if (S.month !== m) return; S.report = { ...(S.report || {}), rows: rows.sort((a, b) => a.createdAt - b.createdAt) }; }
@@ -840,13 +906,14 @@ function bindReport() {
   $("#msel").onchange = e => { S.month = e.target.value; S.report = null; render(); loadReport(); };
   const ex = $("#exp");
   if (ex) ex.onclick = async () => {
-    const rows = S.report.rows, dir = "BMC/" + S.month; ex.disabled = true;
+    const rows = S.report.rows.filter(r => ["approved", "rejected"].includes(r.stage)), dir = "BMC/" + S.month; ex.disabled = true;
     try {
       if (!saveFile(dir, `BMC ${S.month}.csv`, "text/csv", utf8b64(buildCsv(rows)))) throw new Error("تعذر حفظ ملف Excel");
       let n = 0;
-      for (const r of rows.filter(r => r.hasImage)) {
-        const src = await api.image(r.id);
+      for (const r of rows.filter(r => r.hasImage || r.hasReceipt)) {
+        const src = r.hasImage ? await api.image(r.id) : "";
         if (src && src.startsWith("data:image/jpeg;base64,")) saveFile(dir, r.id.slice(-5).toUpperCase() + ".jpg", "image/jpeg", src.split(",")[1]);
+        if (r.hasReceipt) { const rc = await api.receiptImage(r.id); if (rc && rc.startsWith("data:image/jpeg;base64,")) saveFile(dir, r.id.slice(-5).toUpperCase() + "-receipt.jpg", "image/jpeg", rc.split(",")[1]); }
         msg(`جاري حفظ الصور ${++n}...`);
       }
       render(); msg(`تم ✅ اتحفظ ملف Excel و ${n} صورة في Download/BMC/${S.month}`);
