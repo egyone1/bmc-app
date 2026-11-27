@@ -1,9 +1,80 @@
-<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BMC – انتقلنا</title>
-<meta http-equiv="refresh" content="0; url=https://birdsmedcompany.com/">
-<link rel="canonical" href="https://birdsmedcompany.com/">
-<script>location.replace("https://birdsmedcompany.com/"+location.hash);</script>
-</head><body style="font-family:sans-serif;text-align:center;padding:40px">
-الموقع انتقل إلى <a href="https://birdsmedcompany.com/">birdsmedcompany.com</a>
-</body></html>
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b2545">
+<title>BMC</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="favicon-32.png">
+<link rel="stylesheet" href="style.css">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{max-width:100%;overflow-x:hidden}
+img,video,iframe,canvas,svg{max-width:100%}
+body{overflow-wrap:anywhere}
+.mini-l{font-size:10px}
+.msel{display:flex;align-items:center;gap:8px;margin:10px 16px 0;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:0 12px;color:#64748b}
+.form .msel{margin:0 0 6px}
+.msel select{flex:1;border:0;background:transparent;font:inherit;font-weight:600;color:#0b2545;padding:11px 0;outline:none}
+.form .box{margin-top:14px}
+.form .stats{margin:12px 0 0;padding:0;position:static}
+.form .box .btn{margin-top:10px}
+.btn:disabled{opacity:.45}
+.brand{width:min(230px,62vw);margin:0 auto 12px;background:#fff;border-radius:22px;padding:12px 14px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+.brand img{display:block;width:100%;height:auto}
+.field input{min-width:0;width:100%}
+#lb{width:100%;margin-top:16px;justify-content:center}
+.chips{display:flex;gap:6px;overflow-x:auto;margin:12px 16px 0;padding-bottom:2px;scrollbar-width:none}
+.chips.wrap{flex-wrap:wrap;margin:0 0 4px}
+.chips button{flex:none;border:1px solid #e2e8f0;background:#fff;color:#475569;border-radius:999px;padding:7px 13px;font:inherit;font-size:13px;font-weight:600}
+.chips button.on{background:#0b2545;border-color:#0b2545;color:#fff}
+.ucard{cursor:pointer}
+.ucard.off{opacity:.6}
+.urow{display:flex;align-items:center;gap:10px}
+.urow .av{width:40px;height:40px;border-radius:12px;background:#e6f0ff;color:#0b2545;display:flex;align-items:center;justify-content:center;font-weight:700;flex:none}
+.urow .ui{flex:1;min-width:0;display:flex;flex-direction:column}
+.urow .ui span{font-size:12px;color:#94a3b8;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ulinks{margin-top:10px;font-size:12.5px;color:#475569;display:flex;gap:6px;align-items:flex-start;line-height:1.6}
+.tin.ro{background:#f1f5f9;color:#475569}
+.box.danger{border:1px solid #fee2e2}
+.box.danger .btn{margin-top:8px}
+.field .link{border:0;background:none;color:#0b2545;padding:6px;display:flex}
+.list .box{margin-bottom:12px}
+.dotn{display:inline-flex;min-width:18px;height:18px;border-radius:9px;background:#dc2626;color:#fff;font-style:normal;font-size:11px;font-weight:700;align-items:center;justify-content:center;padding:0 5px;margin-inline-start:4px}
+.pill.sw{background:rgba(255,255,255,.22)}
+.hdr-row>div:first-child{flex-wrap:wrap}
+.ubadges{display:flex;flex-direction:column;gap:4px;align-items:flex-end}
+.tcard{cursor:pointer}
+.ttitle{font-weight:700;font-size:15px;margin:8px 0 4px;color:#0f172a}
+.tmeta span{display:inline-flex;align-items:center;gap:3px}
+.late{color:#dc2626;font-weight:700}
+input[type=date].tin{min-height:46px}
+.mini-l span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 1px}
+.flow .step{display:flex;align-items:center;gap:10px;padding:10px;border:1.5px solid #e2e8f0;border-radius:14px;background:#fff}
+.flow .step.fixed{background:#f8fafc;border-style:dashed}
+.flow .step.done .sn{background:#16a34a}
+.flow .sn{width:28px;height:28px;border-radius:50%;background:#0b2545;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex:none}
+.flow .si{flex:1;min-width:0;display:flex;flex-direction:column}
+.flow .si span{font-size:12px;color:#94a3b8}
+.flow .sa{display:flex;gap:4px}
+.flow .sa button{width:30px;height:30px;border-radius:9px;border:1px solid #e2e8f0;background:#fff;color:#334155;display:flex;align-items:center;justify-content:center;font-size:11px;padding:0}
+.flow .sa button:disabled{opacity:.3}
+.flow .sa button.rm{color:#dc2626;border-color:#fecaca}
+.addstep{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;margin:6px 0;padding:6px;border:0;background:none;color:#0e7490;font:inherit;font-size:13px;font-weight:600;position:relative}
+.addstep::before{content:"";position:absolute;right:23px;top:-6px;bottom:-6px;border-right:2px solid #e2e8f0;z-index:-1}
+.thumb.noimg{display:flex;align-items:center;justify-content:center;background:#eef2f7;color:#94a3b8}
+</style>
+</head>
+<body>
+<div id="app" class="screen"></div>
+<script src="fb-app.js"></script>
+<script src="fb-auth.js"></script>
+<script src="fb-firestore.js"></script>
+<script src="config.js"></script>
+<script src="icons.js"></script>
+<script src="app.js"></script>
+<script>if("serviceWorker" in navigator && location.hostname.endsWith("github.io")){addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(console.warn));}</script>
+</body>
+</html>
