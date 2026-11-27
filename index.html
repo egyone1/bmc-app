@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="favicon-32.png">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=7">
 <style>
 *,*::before,*::after{box-sizing:border-box}
 html,body{max-width:100%;overflow-x:hidden}
@@ -93,9 +93,10 @@ input[type=date].tin{min-height:46px}
 <script src="fb-app.js"></script>
 <script src="fb-auth.js"></script>
 <script src="fb-firestore.js"></script>
-<script src="config.js"></script>
-<script src="icons.js"></script>
-<script src="app.js"></script>
-<script>if("serviceWorker" in navigator && location.hostname.endsWith("github.io")){addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(console.warn));}</script>
+<script src="config.js?v=7"></script>
+<script src="icons.js?v=7"></script>
+<script src="app.js?v=7"></script>
+<script>if("serviceWorker" in navigator && location.hostname.endsWith("github.io")){addEventListener("load",()=>navigator.serviceWorker.register("sw.js?v=7").catch(console.warn));}</script>
+<script>if("serviceWorker" in navigator){let r=0;navigator.serviceWorker.addEventListener("controllerchange",()=>{if(!r){r=1;location.reload();}});}</script>
 </body>
 </html>
