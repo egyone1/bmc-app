@@ -1,9 +1,9 @@
-// إعدادات مشروع Firebase: BMC Orders (bmc-orders-894cc)
+// إعدادات مشروع Firebase: BMC Orders (bmc-orders-86fbe) على حساب bmcbirdsmedcompany@gmail.com
 // لو apiKey فاضي، الأبلكيشن بيشتغل وضع تجريبي على الموبايل نفسه.
 const FIREBASE_CONFIG = {
-  apiKey: "AIzaSyAIz69ESpP8HqmrK4tzh1nL5dA75O4RBrQ",
-  authDomain: "bmc-orders-894cc.firebaseapp.com",
-  projectId: "bmc-orders-894cc",
-  appId: "1:251044835604:web:fb10d3d0f3a27211ac9201"
+  apiKey: "AIzaSyCvyF-KiCvWQWp9zn5rAdiK8sH4O6YJeAw",
+  authDomain: "bmc-orders-86fbe.firebaseapp.com",
+  projectId: "bmc-orders-86fbe",
+  appId: "1:771363805829:web:d7ceafdedb0e58521b67ec"
 };
 const EMAIL_DOMAIN = "bmc.com";
