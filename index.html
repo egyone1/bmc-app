@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="favicon-32.png">
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="style.css?v=9">
 <style>
 *,*::before,*::after{box-sizing:border-box}
 html,body{max-width:100%;overflow-x:hidden}
@@ -47,6 +47,9 @@ body{overflow-wrap:anywhere}
 .hdr-row>div:first-child{flex-wrap:wrap}
 .ubadges{display:flex;flex-direction:column;gap:4px;align-items:flex-end}
 .tcard{cursor:pointer}
+.card.tcard.seen{background:#e7f6ec;border:1.5px solid #16a34a}
+.card.tcard.fin{border:1.5px solid #16263f;opacity:.8}
+.badge.fin{background:#16263f;color:#fff}
 .ttitle{font-weight:700;font-size:15px;margin:8px 0 4px;color:#0f172a}
 .tmeta span{display:inline-flex;align-items:center;gap:3px}
 .late{color:#dc2626;font-weight:700}
@@ -93,10 +96,12 @@ input[type=date].tin{min-height:46px}
 <script src="fb-app.js"></script>
 <script src="fb-auth.js"></script>
 <script src="fb-firestore.js"></script>
-<script src="config.js?v=7"></script>
-<script src="icons.js?v=7"></script>
-<script src="app.js?v=7"></script>
-<script>if("serviceWorker" in navigator && location.hostname.endsWith("github.io")){addEventListener("load",()=>navigator.serviceWorker.register("sw.js?v=7").catch(console.warn));}</script>
-<script>if("serviceWorker" in navigator){let r=0;navigator.serviceWorker.addEventListener("controllerchange",()=>{if(!r){r=1;location.reload();}});}</script>
+<script src="config.js?v=9"></script>
+<script src="icons.js?v=9"></script>
+<script src="app.js?v=9"></script>
+<script>if("serviceWorker" in navigator && location.hostname.endsWith("github.io")){addEventListener("load",()=>navigator.serviceWorker.register("sw.js?v=9").catch(console.warn));}</script>
+<script>(()=>{const V="9";const busy=()=>document.querySelector(".form,.sheet-bg,.lightbox")||[...document.querySelectorAll("input,textarea")].some(e=>e===document.activeElement||e.value);
+const check=async()=>{if(document.visibilityState!=="visible")return;try{const r=await fetch("version.txt?t="+Date.now(),{cache:"no-store"});if(!r.ok)return;const n=(await r.text()).trim();if(!/^[0-9]+$/.test(n)||+n<=+V||busy())return;if(sessionStorage.getItem("bmc_upd")===n)return;sessionStorage.setItem("bmc_upd",n);location.reload();}catch{}};
+document.addEventListener("visibilitychange",check);setInterval(check,60000);})();</script>
 </body>
 </html>

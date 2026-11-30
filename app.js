@@ -123,9 +123,12 @@ function firebaseBackend(cfg) {
     // ----- المهام -----
     watchTasks(field, uid, cb) { return db.collection("tasks").where(field, "==", uid).onSnapshot(s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => console.warn("tasks", e.code)); },
     async people() { const q = await db.collection("users").get(); return q.docs.map(d => ({ id: d.id, ...d.data() })).filter(u => u.active !== false && !hasR(u, "admin")); },
-    async createTask(user, t) { const now = Date.now(); await db.collection("tasks").add({ ...t, fromId: user.id, fromName: user.name, status: "open", doneNote: "", doneAt: 0, reopenNote: "", createdAt: now, updatedAt: now }); },
+    async createTask(user, t) { const now = Date.now(); await db.collection("tasks").add({ ...t, fromId: user.id, fromName: user.name, status: "open", doneNote: "", doneAt: 0, seenAt: 0, reopenNote: "", createdAt: now, updatedAt: now }); },
+    // مدير المبيعات والأدمن: آخر 300 مهمة لكل الناس (قراءة بس)
+    watchAllTasks(cb) { return db.collection("tasks").orderBy("createdAt", "desc").limit(300).onSnapshot(s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => toast("تعذر تحميل المهام: " + e.code)); },
+    async seenTask(id) { const now = Date.now(); await db.collection("tasks").doc(id).update({ seenAt: now, updatedAt: now }); },
     async doneTask(id, note) { const now = Date.now(); await db.collection("tasks").doc(id).update({ status: "done", doneNote: note || "", doneAt: now, updatedAt: now }); },
-    async reopenTask(id, note) { await db.collection("tasks").doc(id).update({ status: "open", reopenNote: note, doneNote: "", doneAt: 0, updatedAt: Date.now() }); },
+    async reopenTask(id, note) { await db.collection("tasks").doc(id).update({ status: "open", reopenNote: note, doneNote: "", doneAt: 0, seenAt: 0, updatedAt: Date.now() }); },
     async deleteTask(id) { await db.collection("tasks").doc(id).delete(); },
     // بيانات الدخول للتشييك في الخلفية (Android بس)
     session() { const u = auth.currentUser; return u ? { apiKey: cfg.apiKey, projectId: cfg.projectId, uid: u.uid, refreshToken: u.refreshToken } : null; },
@@ -224,9 +227,11 @@ function demoBackend() {
     async me() { return ls.get("bmc_demo_me", null); },
     watchTasks(field, uid, cb) { const f = () => cb(ls.get("bmc_demo_tasks", []).filter(t => t[field] === uid)); listeners.add(f); f(); return () => listeners.delete(f); },
     async people() { return DEMO.map(x => ({ id: x[0], name: x[1], role: x[2], roles: [x[2]] })); },
-    async createTask(user, t) { const now = Date.now(); ls.set("bmc_demo_tasks", [{ id: "t" + now, ...t, fromId: user.id, fromName: user.name, status: "open", doneNote: "", doneAt: 0, reopenNote: "", createdAt: now, updatedAt: now }, ...ls.get("bmc_demo_tasks", [])]); fire(); },
+    async createTask(user, t) { const now = Date.now(); ls.set("bmc_demo_tasks", [{ id: "t" + now, ...t, fromId: user.id, fromName: user.name, status: "open", doneNote: "", doneAt: 0, seenAt: 0, reopenNote: "", createdAt: now, updatedAt: now }, ...ls.get("bmc_demo_tasks", [])]); fire(); },
+    watchAllTasks(cb) { const f = () => cb(ls.get("bmc_demo_tasks", [])); listeners.add(f); f(); return () => listeners.delete(f); },
+    async seenTask(id) { const l = ls.get("bmc_demo_tasks", []); l.find(x => x.id === id).seenAt = Date.now(); ls.set("bmc_demo_tasks", l); fire(); },
     async doneTask(id, note) { const l = ls.get("bmc_demo_tasks", []), t = l.find(x => x.id === id); Object.assign(t, { status: "done", doneNote: note, doneAt: Date.now() }); ls.set("bmc_demo_tasks", l); fire(); },
-    async reopenTask(id, note) { const l = ls.get("bmc_demo_tasks", []), t = l.find(x => x.id === id); Object.assign(t, { status: "open", reopenNote: note, doneNote: "", doneAt: 0 }); ls.set("bmc_demo_tasks", l); fire(); },
+    async reopenTask(id, note) { const l = ls.get("bmc_demo_tasks", []), t = l.find(x => x.id === id); Object.assign(t, { status: "open", reopenNote: note, doneNote: "", doneAt: 0, seenAt: 0 }); ls.set("bmc_demo_tasks", l); fire(); },
     async deleteTask(id) { ls.set("bmc_demo_tasks", ls.get("bmc_demo_tasks", []).filter(x => x.id !== id)); fire(); },
     session() { return null; },
     async flow() { return ls.get("bmc_demo_flow", null); },
@@ -613,26 +618,42 @@ const openTasks = () => (S.tin || []).filter(t => t.status === "open").length;
 const tasksPill = () => { const n = openTasks(); return `<button class="pill" id="tk">${ic("clipboard-check", 15)} المهام${n ? `<i class="dotn">${n}</i>` : ""}</button>`; };
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
 const dueTxt = t => t.due ? `<span class="${t.status === "open" && t.due < today() ? "late" : ""}">${ic("clock", 12)} ${new Date(t.due + "T00:00").toLocaleDateString("ar-EG-u-nu-latn", { day: "numeric", month: "short" })}</span>` : "";
-const taskBadge = t => t.status === "done" ? `<span class="badge green">${ic("circle-check", 14)}تمت</span>` : t.reopenNote ? `<span class="badge red">${ic("refresh-cw", 14)}اترجعت</span>` : `<span class="badge amber">${ic("clock", 14)}مفتوحة</span>`;
-function taskCard(t, mine) {
-  return `<article class="card tcard ${t.status === "done" ? "ok" : ""}" data-tid="${t.id}"><div class="rowb">${taskBadge(t)}<span class="gray tmeta">${dueTxt(t)}</span></div>
+const isSeen = t => t.status === "open" && t.seenAt > 0;
+const isLate = t => t.status === "open" && !!t.due && t.due < today();
+const canSeeAll = u => hasR(u, "sales") || hasR(u, "admin");
+const taskBadge = t => t.status === "done" ? `<span class="badge fin">${ic("circle-check", 14)}خلصت</span>` : isSeen(t) ? `<span class="badge green">${ic("check", 14)}عرف المهمة</span>` : t.reopenNote ? `<span class="badge red">${ic("refresh-cw", 14)}اترجعت</span>` : `<span class="badge amber">${ic("clock", 14)}لسه معرفش</span>`;
+function taskCard(t, tab) {
+  return `<article class="card tcard ${t.status === "done" ? "fin" : isSeen(t) ? "seen" : ""}" data-tid="${t.id}"><div class="rowb">${taskBadge(t)}<span class="gray tmeta">${dueTxt(t)}</span></div>
     <div class="ttitle">${esc(t.title)}</div>${t.details ? `<div class="cd">${esc(t.details)}</div>` : ""}
-    <div class="cmeta">${mine ? "إلى: " + esc(t.toName) : "من: " + esc(t.fromName)} · ${ago(t.createdAt)}</div>
-    ${t.status === "done" && t.doneNote ? `<div class="nextl g">${ic("check", 14)} ${esc(t.doneNote)}</div>` : ""}
+    <div class="cmeta">${tab === "all" ? `من: ${esc(t.fromName)} ← إلى: ${esc(t.toName)}` : tab === "out" ? "إلى: " + esc(t.toName) : "من: " + esc(t.fromName)} · ${ago(t.createdAt)}</div>
+    ${t.status === "done" && t.doneNote ? `<div class="nextl">${ic("check", 14)} ${esc(t.doneNote)}</div>` : ""}
+    ${tab === "in" && t.status === "open" ? `<div class="cta">${ic("check", 16)} ${isSeen(t) ? "خلصتها؟ علّم عليها" : "عرفت المهمة؟"}</div>` : ""}
     ${t.status === "open" && t.reopenNote ? `<div class="nextl r">${ic("refresh-cw", 14)} ${esc(t.reopenNote)}</div>` : ""}</article>`;
 }
 function tasksView() {
   const tab = S.ttab || "in", sort = l => l.slice().sort((a, b) => (a.status === "done") - (b.status === "done") || b.updatedAt - a.updatedAt);
-  const list = tab === "in" ? sort(S.tin || []) : sort(S.tout || []);
-  const outOpen = (S.tout || []).filter(t => t.status === "open").length;
+  const all = S.tall || [], src = tab === "in" ? S.tin || [] : tab === "out" ? S.tout || [] : all;
+  const st = { new: t => t.status === "open" && !isSeen(t), seen: isSeen, done: t => t.status === "done", late: isLate };
+  const n = k => src.filter(st[k]).length;
+  let list = sort(src), filters = "";
+  if (tab === "all") {
+    const people = [...new Map(all.flatMap(t => [[t.toId, t.toName], [t.fromId, t.fromName]]))].sort((a, b) => a[1].localeCompare(b[1], "ar"));
+    const f = S.tf || "all", p = S.tp || "";
+    if (f !== "all") list = list.filter(st[f]);
+    if (p) list = list.filter(t => t.toId === p || t.fromId === p);
+    filters = `<div class="msel">${ic("user-round", 16)}<select id="tps"><option value="">كل الناس</option>${people.map(([id, nm]) => `<option value="${id}" ${id === p ? "selected" : ""}>${esc(nm)}</option>`).join("")}</select></div>
+    <div class="chips">${[["all", "الكل"], ["new", "لسه معرفش"], ["seen", "عرف المهمة"], ["done", "خلصت"], ["late", "متأخرة"]].map(([k, l]) => `<button data-tf="${k}" class="${f === k ? "on" : ""}">${l}</button>`).join("")}</div>`;
+  }
+  const tabs = [["in", "مطلوبة مني"], ["out", "أنا طلبتها"], ...(canSeeAll(S.user) ? [["all", "كل المهام"]] : [])];
+  const none = tab === "in" ? "مفيش مهام عليك" : tab === "out" ? "مطلبتش مهام لسه" : S.tall ? "مفيش مهام هنا" : "جاري التحميل...";
   return `${header("المهام", esc(S.user.name), backBtn())}
-  <div class="stats"><div class="st a"><b>${openTasks()}</b><span>مطلوبة مني</span></div><div class="st"><b>${outOpen}</b><span>طلبتها ولسه</span></div><div class="st g"><b>${(S.tout || []).filter(t => t.status === "done").length}</b><span>طلبتها وخلصت</span></div></div>
-  <div class="tabs">${[["in", "مطلوبة مني"], ["out", "أنا طلبتها"]].map(([k, l]) => `<button data-tt="${k}" class="${tab === k ? "on" : ""}">${l}</button>`).join("")}</div>
-  <main class="list">${list.length ? list.map(t => taskCard(t, tab === "out")).join("") : empty(tab === "in" ? "مفيش مهام عليك" : "مطلبتش مهام لسه", tab === "out" && canAssign(S.user) ? "اضغط + علشان تطلب مهمة من حد" : "")}</main>
-  ${canAssign(S.user) ? `<button class="fab" id="nt">${ic("plus", 26)}</button>` : ""}`;
+  <div class="stats"><div class="st a"><b>${n("new")}</b><span>لسه معرفش</span></div><div class="st g"><b>${n("seen")}</b><span>عرف المهمة</span></div><div class="st"><b>${n("done")}</b><span>خلصت</span></div></div>
+  <div class="tabs">${tabs.map(([k, l]) => `<button data-tt="${k}" class="${tab === k ? "on" : ""}">${l}</button>`).join("")}</div>${filters}
+  <main class="list">${list.length ? list.map(t => taskCard(t, tab)).join("") : empty(none, tab === "out" && canAssign(S.user) ? "اضغط + علشان تطلب مهمة من حد" : "")}</main>
+  ${canAssign(S.user) && tab !== "all" ? `<button class="fab" id="nt">${ic("plus", 26)}</button>` : ""}`;
 }
 function taskView() {
-  const t = [...(S.tin || []), ...(S.tout || [])].find(x => x.id === S.route.id);
+  const t = [...(S.tin || []), ...(S.tout || []), ...(S.tall || [])].find(x => x.id === S.route.id);
   if (!t) return header("المهمة", "", backBtn()) + empty("المهمة مش موجودة", "يمكن اتلغت");
   const me = S.user.id, isTo = t.toId === me, isFrom = t.fromId === me;
   return `${header("المهمة", taskBadge(t), backBtn())}
@@ -640,12 +661,14 @@ function taskView() {
     <section class="box"><p class="big">${esc(t.title)}</p>${t.details ? `<p class="gray" style="white-space:pre-wrap">${esc(t.details)}</p>` : ""}
       <div class="meta"><div>${ic("user-round", 16)} طلبها: <b>${esc(t.fromName)}</b></div><div>${ic("user-round", 16)} مطلوبة من: <b>${esc(t.toName)}</b></div>
       <div>${ic("clock", 16)} اتطلبت: ${fmt(t.createdAt)}</div>${t.due ? `<div>${ic("clock", 16)} آخر معاد: <b>${dueTxt(t)}</b></div>` : ""}
+      ${t.seenAt > 0 ? `<div>${ic("check", 16)} عرف المهمة: ${fmt(t.seenAt)}</div>` : ""}
       ${t.status === "done" ? `<div>${ic("circle-check", 16)} خلصت: ${fmt(t.doneAt)}</div>` : ""}</div></section>
     ${t.doneNote ? `<section class="box"><h3>ملاحظة التسليم</h3><p>${esc(t.doneNote)}</p></section>` : ""}
     ${t.status === "open" && t.reopenNote ? `<section class="box"><h3>سبب الرجوع</h3><p>${esc(t.reopenNote)}</p></section>` : ""}
     ${isFrom ? `<button class="btn ghost wide" id="tdel" style="margin:0 16px;width:calc(100% - 32px);color:#dc2626">${ic("x", 18)} إلغاء المهمة</button>` : ""}
   </main>
-  ${isTo && t.status === "open" ? `<div class="bar"><button class="btn approve wide" id="tdone">${ic("check", 18)} خلصتها</button></div>` : ""}
+  ${isTo && t.status === "open" && !isSeen(t) ? `<div class="bar"><button class="btn approve wide" id="tseen">${ic("check", 18)} عرفت المهمة</button></div>` : ""}
+  ${isTo && isSeen(t) ? `<div class="bar"><button class="btn primary wide" id="tdone">${ic("check", 18)} خلصتها</button></div>` : ""}
   ${isFrom && t.status === "done" ? `<div class="bar"><button class="btn reject wide" id="treo">${ic("refresh-cw", 18)} رجّعها (مش مظبوطة)</button></div>` : ""}`;
 }
 async function newTaskView() {
@@ -676,12 +699,16 @@ function noteSheet(title, hint, required, okLabel, okClass, cb) {
 function bindTasks() {
   $("#bk").onclick = () => go({ name: "home" });
   document.querySelectorAll("[data-tt]").forEach(b => b.onclick = () => { S.ttab = b.dataset.tt; render(); });
+  if (S.ttab === "all") watchAll();
+  document.querySelectorAll("[data-tf]").forEach(b => b.onclick = () => { S.tf = b.dataset.tf; render(); });
+  const tps = $("#tps"); if (tps) tps.onchange = () => { S.tp = tps.value; render(); };
   document.querySelectorAll("[data-tid]").forEach(c => c.onclick = () => go({ name: "task", id: c.dataset.tid }));
   const nt = $("#nt"); if (nt) nt.onclick = () => { S.tdraft = { title: "", details: "", due: "", toId: "" }; S.people = null; go({ name: "newtask" }); };
 }
 function bindTask() {
   $("#bk").onclick = () => go({ name: "tasks" });
   const id = S.route.id;
+  const sn = $("#tseen"); if (sn) sn.onclick = async () => { sn.disabled = true; try { await api.seenTask(id); toast("تمام ✅ اتبلّغ إنك عرفت المهمة"); render(); } catch (e) { toast("تعذر: " + (e.code || e.message)); sn.disabled = false; } };
   const dn = $("#tdone"); if (dn) dn.onclick = () => noteSheet("تأكيد إنها خلصت", "اللي طلبها هيوصله إشعار إنها خلصت.", false, "خلصت", "approve", async v => { await api.doneTask(id, v); toast("تمام ✅ اتبلّغ إنها خلصت"); go({ name: "tasks" }); });
   const ro = $("#treo"); if (ro) ro.onclick = () => noteSheet("ترجيع المهمة", "اكتب ليه مش مظبوطة علشان يعدّلها.", true, "رجّعها", "reject", async v => { await api.reopenTask(id, v); toast("اترجعت"); go({ name: "tasks" }); });
   const dl = $("#tdel"); if (dl) dl.onclick = async () => { if (!confirm("تلغي المهمة دي؟")) return; try { await api.deleteTask(id); toast("اتلغت"); S.ttab = "out"; go({ name: "tasks" }); } catch (e) { toast("تعذر: " + (e.code || e.message)); } };
@@ -802,13 +829,19 @@ function watchTasks() {
   stopTasks(); const u = S.user;
   S.tsubs = [
     api.watchTasks("toId", u.id, l => { S.tin = l; attention("tin", l.filter(t => t.status === "open"), t => "📌 مهمة جديدة من " + t.fromName, t => t.title); if (["home", "tasks", "task"].includes(S.route.name) && !document.querySelector(".sheet-bg")) render(); }),
-    api.watchTasks("fromId", u.id, l => { S.tout = l; attention("tdone", l.filter(t => t.status === "done"), t => "✔️ " + t.toName + " خلّص المهمة", t => t.title); if (["home", "tasks", "task"].includes(S.route.name) && !document.querySelector(".sheet-bg")) render(); })
+    api.watchTasks("fromId", u.id, l => { S.tout = l; attention("tseen", l.filter(isSeen), t => "🟢 " + t.toName + " عرف المهمة", t => t.title); attention("tdone", l.filter(t => t.status === "done"), t => "✔️ " + t.toName + " خلّص المهمة", t => t.title); if (["home", "tasks", "task"].includes(S.route.name) && !document.querySelector(".sheet-bg")) render(); })
   ];
   startSession();
 }
-function stopTasks() { (S.tsubs || []).forEach(f => f()); S.tsubs = []; }
-async function logoutAll() { stopListening(); stopTasks(); endSession(); await api.logout(); S.user = null; S.users = null; S.todo = []; S.list = []; S.tin = []; S.tout = []; render(); }
-function go(route) { S.route = route; render(); const a = $("#app"); if (a) a.scrollTop = 0; window.scrollTo(0, 0); }
+// "كل المهام" بتتحمّل بس وهي مفتوحة (توفير قراءات)
+function watchAll() {
+  if (S.allSub || !canSeeAll(S.user)) return;
+  S.allSub = api.watchAllTasks(l => { S.tall = l; if (["tasks", "task"].includes(S.route.name) && !document.querySelector(".sheet-bg")) setTimeout(render, 0); });
+}
+function stopAll() { if (S.allSub) S.allSub(); S.allSub = null; S.tall = null; }
+function stopTasks() { (S.tsubs || []).forEach(f => f()); S.tsubs = []; stopAll(); }
+async function logoutAll() { stopListening(); stopTasks(); endSession(); await api.logout(); S.user = null; S.users = null; S.todo = []; S.list = []; S.tin = []; S.tout = []; S.ttab = null; S.tf = null; S.tp = null; render(); }
+function go(route) { if (route.name === "home") stopAll(); S.route = route; render(); const a = $("#app"); if (a) a.scrollTop = 0; window.scrollTo(0, 0); }
 window.handleBack = () => {
   const lb = document.querySelector(".lightbox"); if (lb) { lb.remove(); return true; }
   const sh = document.querySelector(".sheet-bg"); if (sh) { sh.remove(); return true; }
